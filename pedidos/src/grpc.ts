@@ -1,8 +1,11 @@
+
 import path from "node:path";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 
-const INVENTARIO_GRPC = process.env.INVENTARIO_GRPC ?? "localhost:50051";
+const INVENTARIO_GRPC =
+    process.env.INVENTARIO_GRPC ?? "localhost:50051";
+
 const PLAZO_MS = Number(process.env.TIMEOUT_MS ?? 1000);
 
 const definicion = protoLoader.loadSync(
@@ -20,8 +23,12 @@ const inventario = new paquete.inventario.Inventario(
     grpc.credentials.createInsecure()
 );
 
-export function llamar<T>(metodo: string, peticion: object): Promise<T> {
+export function llamar<T>(
+    metodo: string,
+    peticion: object
+): Promise<T> {
     return new Promise<T>((resolve, reject) => {
+
         const plazo = new Date(Date.now() + PLAZO_MS);
 
         inventario[metodo](
@@ -35,7 +42,9 @@ export function llamar<T>(metodo: string, peticion: object): Promise<T> {
     });
 }
 
+// Traducción de errores gRPC a HTTP
 const HTTP_DE: Record<number, number> = {
+    [grpc.status.ALREADY_EXISTS]: 422,
     [grpc.status.NOT_FOUND]: 404,
     [grpc.status.INVALID_ARGUMENT]: 400,
     [grpc.status.FAILED_PRECONDITION]: 409,
@@ -50,12 +59,65 @@ export function aHttp(e: unknown) {
     if (typeof err.code !== "number") {
         return {
             status: 500,
-            cuerpo: { error: "Error interno", motivo: err.message }
+            cuerpo: {
+                error: "Error interno",
+                motivo: err.message
+            }
         };
     }
 
     return {
         status: HTTP_DE[err.code] ?? 500,
-        cuerpo: { error: grpc.status[err.code], motivo: err.details }
+        cuerpo: {
+            error: grpc.status[err.code],
+            motivo: err.details
+        }
     };
+}
+
+// Errores que permiten reintentos
+const REINTENTABLES = [
+    grpc.status.UNAVAILABLE,
+    grpc.status.DEADLINE_EXCEEDED
+];
+
+const esperar = (ms: number) =>
+    new Promise<void>((r) => setTimeout(r, ms));
+
+export async function llamarConReintentos<T>(
+    metodo: string,
+    peticion: object,
+    intentos = 3
+): Promise<T> {
+
+    for (let intento = 1; ; intento++) {
+        try {
+            return await llamar<T>(metodo, peticion);
+
+        } catch (e) {
+            const err = e as grpc.ServiceError;
+
+            if (
+                !REINTENTABLES.includes(err.code) ||
+                intento >= intentos
+            ) {
+                throw e;
+            }
+
+            const tope = 200 * 2 ** (intento - 1);
+
+            const espera = Math.round(
+                tope / 2 + Math.random() * tope / 2
+            );
+
+            console.warn(
+                "[pedidos] intento " + intento +
+                " de " + metodo + ": " +
+                grpc.status[err.code] +
+                " -> reintentando en " + espera + " ms"
+            );
+
+            await esperar(espera);
+        }
+    }
 }

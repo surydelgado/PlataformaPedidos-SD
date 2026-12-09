@@ -1,6 +1,7 @@
 
 import express, {Request, Response} from "express";
-import { iniciarGrpc } from "./grpc";
+import { iniciarGrpc, caos } from "./grpc";
+
 
 const PORT = Number(process.env.PORT ?? 3001);
 const RETARDO_MS = Number(process.env.RETARDO_MS ?? 0);
@@ -23,6 +24,14 @@ app.use(express.json());
 app.get("/health", (_req: Request, res: Response) => {
     res.json({status: "ok", servicio: "Inventario"});
 });
+//Servicio que permite ingresar el valor para realentizar lentas    
+
+app.post("/caos", (_req: Request, res: Response) => {
+    caos.lentas = Number(_req.query.lentas ?? 1);
+    res.json({lentas: caos.lentas});
+});
+
+
 
 app.get("/stock/:sku", async (req: Request<{sku:string}>, res: Response) => {
     if (RETARDO_MS > 0) await esperar(RETARDO_MS);
